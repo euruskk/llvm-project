@@ -925,20 +925,41 @@ struct FoldInsertPadIntoFill : public OpRewritePattern<tensor::InsertSliceOp> {
 
     SmallVector<OpFoldResult> lowPads = srcPadOp.getMixedLowPad();
     SmallVector<OpFoldResult> oldOffsets = insertOp.getMixedOffsets();
+    SmallVector<OpFoldResult> strides = insertOp.getMixedStrides();
 
     Location loc = insertOp.getLoc();
     MLIRContext *context = getContext();
 
     AffineExpr sym0, sym1;
     bindSymbols(context, sym0, sym1);
-    auto addMap = AffineMap::get(0, 2, {sym0 + sym1}, context);
+    auto getOffsetMap = [&](int64_t scale) {
+      return AffineMap::get(0, 2, {sym0 + sym1 * scale}, context);
+    };
 
     // Calculate the new offsets for the insert. It should be the old offsets
-    // plus low padding sizes.
+    // plus the low padding sizes scaled by the strides of the insert.
     SmallVector<OpFoldResult, 4> newOffsets;
-    for (const auto &p : llvm::zip(lowPads, oldOffsets)) {
+    for (auto [lowPad, oldOffset, stride] :
+         llvm::zip(lowPads, oldOffsets, strides)) {
+      // Static stride.
+      if (auto strideConst = getConstantIntValue(stride)) {
+        newOffsets.push_back(affine::makeComposedFoldedAffineApply(
+            rewriter, loc, getOffsetMap(*strideConst), {oldOffset, lowPad}));
+        continue;
+      }
+      // Dynamic stride, static low pad.
+      if (auto lowPadConst = getConstantIntValue(lowPad)) {
+        newOffsets.push_back(affine::makeComposedFoldedAffineApply(
+            rewriter, loc, getOffsetMap(*lowPadConst), {oldOffset, stride}));
+        continue;
+      }
+      // Both dynamic: product is not affine, use arith.muli.
+      OpFoldResult scaledLowPad =
+          arith::MulIOp::create(rewriter, loc, cast<Value>(lowPad),
+                                cast<Value>(stride))
+              .getResult();
       newOffsets.push_back(affine::makeComposedFoldedAffineApply(
-          rewriter, loc, addMap, {std::get<0>(p), std::get<1>(p)}));
+          rewriter, loc, getOffsetMap(1), {oldOffset, scaledLowPad}));
     }
 
     RankedTensorType srcPadType = srcPadOp.getSourceType();

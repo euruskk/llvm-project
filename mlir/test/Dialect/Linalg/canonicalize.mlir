@@ -1128,6 +1128,87 @@ func.func @insert_pad_into_fill(%input: tensor<?x?x?xf32>, %low0: index, %low1: 
 
 // -----
 
+// CHECK-LABEL: func @insert_pad_into_fill_static_stride
+//  CHECK-SAME: (%[[V:.+]]: i32)
+//   CHECK-NOT: tensor.pad
+//       CHECK: %[[FILL:.+]] = linalg.fill ins(%[[V]]
+//       CHECK: tensor.insert_slice %cst into %[[FILL]][4] [3] [2] : tensor<3xi32> into tensor<20xi32>
+func.func @insert_pad_into_fill_static_stride(%v: i32) -> tensor<20xi32> {
+  %cst = arith.constant dense<[17, -13, 25]> : tensor<3xi32>
+  %pad = tensor.pad %cst low[1] high[2] {
+  ^bb0(%i: index):
+    tensor.yield %v : i32
+  } : tensor<3xi32> to tensor<6xi32>
+  %empty = tensor.empty() : tensor<20xi32>
+  %fill = linalg.fill ins(%v : i32) outs(%empty : tensor<20xi32>) -> tensor<20xi32>
+  %0 = tensor.insert_slice %pad into %fill[2] [6] [2] : tensor<6xi32> into tensor<20xi32>
+  return %0 : tensor<20xi32>
+}
+
+// -----
+
+// CHECK-LABEL: func @insert_pad_into_fill_static_strides
+//  CHECK-SAME: (%[[SRC:.+]]: tensor<3x4xi32>, %[[V:.+]]: i32)
+//   CHECK-NOT: tensor.pad
+//       CHECK: %[[FILL:.+]] = linalg.fill ins(%[[V]]
+//       CHECK: tensor.insert_slice %[[SRC]] into %[[FILL]][4, 9] [3, 4] [2, 3] : tensor<3x4xi32> into tensor<20x30xi32>
+func.func @insert_pad_into_fill_static_strides(%src: tensor<3x4xi32>, %v: i32) -> tensor<20x30xi32> {
+  %pad = tensor.pad %src low[1, 2] high[1, 0] {
+  ^bb0(%i: index, %j: index):
+    tensor.yield %v : i32
+  } : tensor<3x4xi32> to tensor<5x6xi32>
+  %empty = tensor.empty() : tensor<20x30xi32>
+  %fill = linalg.fill ins(%v : i32) outs(%empty : tensor<20x30xi32>) -> tensor<20x30xi32>
+  %0 = tensor.insert_slice %pad into %fill[2, 3] [5, 6] [2, 3] : tensor<5x6xi32> into tensor<20x30xi32>
+  return %0 : tensor<20x30xi32>
+}
+
+// -----
+
+//       CHECK: #[[$MAP:.+]] = affine_map<()[s0] -> (s0 * 2 + 3)>
+// CHECK-LABEL: func @insert_pad_into_fill_dynamic_stride
+//  CHECK-SAME: (%[[V:.+]]: i32, %[[STRIDE:.+]]: index)
+//   CHECK-NOT: tensor.pad
+//       CHECK: %[[FILL:.+]] = linalg.fill ins(%[[V]]
+//       CHECK: %[[OFFSET:.+]] = affine.apply #[[$MAP]]()[%[[STRIDE]]]
+//       CHECK: tensor.insert_slice %cst into %[[FILL]][%[[OFFSET]]] [3] [%[[STRIDE]]] : tensor<3xi32> into tensor<20xi32>
+func.func @insert_pad_into_fill_dynamic_stride(%v: i32, %stride: index) -> tensor<20xi32> {
+  %cst = arith.constant dense<[17, -13, 25]> : tensor<3xi32>
+  %pad = tensor.pad %cst low[2] high[2] {
+  ^bb0(%i: index):
+    tensor.yield %v : i32
+  } : tensor<3xi32> to tensor<7xi32>
+  %empty = tensor.empty() : tensor<20xi32>
+  %fill = linalg.fill ins(%v : i32) outs(%empty : tensor<20xi32>) -> tensor<20xi32>
+  %0 = tensor.insert_slice %pad into %fill[3] [7] [%stride] : tensor<7xi32> into tensor<20xi32>
+  return %0 : tensor<20xi32>
+}
+
+// -----
+
+//       CHECK: #[[$MAP:.+]] = affine_map<()[s0] -> (s0 + 3)>
+// CHECK-LABEL: func @insert_pad_into_fill_dynamic_stride_and_low_pad
+//  CHECK-SAME: (%[[V:.+]]: i32, %[[STRIDE:.+]]: index, %[[LOW:.+]]: index)
+//   CHECK-NOT: tensor.pad
+//       CHECK: %[[FILL:.+]] = linalg.fill ins(%[[V]]
+//       CHECK: %[[SCALED:.+]] = arith.muli %[[LOW]], %[[STRIDE]] : index
+//       CHECK: %[[OFFSET:.+]] = affine.apply #[[$MAP]]()[%[[SCALED]]]
+//       CHECK: tensor.insert_slice %cst into %[[FILL]][%[[OFFSET]]] [3] [%[[STRIDE]]] : tensor<3xi32> into tensor<20xi32>
+func.func @insert_pad_into_fill_dynamic_stride_and_low_pad(
+    %v: i32, %stride: index, %low: index) -> tensor<20xi32> {
+  %cst = arith.constant dense<[17, -13, 25]> : tensor<3xi32>
+  %pad = tensor.pad %cst low[%low] high[2] {
+  ^bb0(%i: index):
+    tensor.yield %v : i32
+  } : tensor<3xi32> to tensor<7xi32>
+  %empty = tensor.empty() : tensor<20xi32>
+  %fill = linalg.fill ins(%v : i32) outs(%empty : tensor<20xi32>) -> tensor<20xi32>
+  %0 = tensor.insert_slice %pad into %fill[3] [7] [%stride] : tensor<7xi32> into tensor<20xi32>
+  return %0 : tensor<20xi32>
+}
+
+// -----
+
 // CHECK-LABEL: func @multi_insert_pad_into_fill
 //  CHECK-SAME: (%[[INPUT:.+]]: tensor<7x123x124xf32>, %[[A:.+]]: tensor<8x128x128xf32>, %[[OFFSET:.+]]: index)
 //       CHECK:   %[[FILL:.+]] = linalg.fill
